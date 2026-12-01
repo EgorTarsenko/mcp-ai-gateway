@@ -1,0 +1,113 @@
+## LiteLLM proxy config — serves both tracks (MCP gateway + AI gateway for Bedrock).
+## Variable interpolation via `os.environ/VAR_NAME` style per LiteLLM docs.
+
+model_list:
+  # --- Bedrock (real) ---
+  # LiteLLM's `os.environ/...` substitution replaces the WHOLE field, so we
+  # pre-join `bedrock/<model-id>` in compose as LITELLM_BEDROCK_MODEL_*.
+  - model_name: bedrock-large
+    litellm_params:
+      model: os.environ/LITELLM_BEDROCK_MODEL_LARGE
+      aws_region_name: os.environ/AWS_REGION_NAME
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+
+  - model_name: bedrock-small
+    litellm_params:
+      model: os.environ/LITELLM_BEDROCK_MODEL_SMALL
+      aws_region_name: os.environ/AWS_REGION_NAME
+      aws_access_key_id: os.environ/AWS_ACCESS_KEY_ID
+      aws_secret_access_key: os.environ/AWS_SECRET_ACCESS_KEY
+
+  # --- Mock LLM (for load tests only) ---
+  - model_name: mock-small
+    litellm_params:
+      model: openai/mock-small
+      api_base: http://mock-llm:8000/v1
+      api_key: "sk-not-real"
+
+  - model_name: mock-large
+    litellm_params:
+      model: openai/mock-large
+      api_base: http://mock-llm:8000/v1
+      api_key: "sk-not-real"
+
+# --- MCP gateway (Track A) ---
+# Streamable HTTP mock servers. mock-whoami also registered as stdio for the
+# stdio transport test. mock-secure gets per-user auth (OAuth and/or per-user
+# static headers) seeded by the seed script, not hardcoded here.
+mcp_servers:
+  mock_dbt:
+    url: http://mock-dbt:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/MOCK_SHARED_SERVICE_TOKEN
+    description: "dbt tools (shared service account)"
+
+  mock_airflow:
+    url: http://mock-airflow:8000/mcp
+    transport: http
+    auth_type: bearer_token
+    auth_value: os.environ/MOCK_SHARED_SERVICE_TOKEN
+    description: "Airflow tools (shared service account)"
+
+  mock_cube:
+    url: http://mock-cube:8000/mcp
+    transport: http
+    auth_type: none
+    description: "Cube metrics (identity forwarded via headers)"
+    # Forward caller identity so backends can see who is asking even when
+    # auth is still the shared service account. Exact header-forwarding
+    # name may need adjustment to the LiteLLM-current field (see README §7).
+    extra_headers:
+      - x-user-id
+      - x-user-email
+      - x-user-team
+
+  mock_whoami_http:
+    url: http://mock-whoami:8000/mcp
+    transport: http
+    auth_type: none
+    description: "whoami over streamable HTTP"
+    extra_headers:
+      - x-user-id
+      - x-user-email
+      - x-user-team
+
+  mock_whoami_stdio:
+    transport: stdio
+    command: python
+    args: ["/mcp-whoami-stdio/server.py", "--stdio"]
+    description: "whoami over stdio (same code, different transport)"
+
+  mock_secure:
+    url: http://mock-secure:8000/mcp
+    transport: http
+    # Per-user credentials for mock-secure are injected by LiteLLM's MCP OAuth
+    # layer; see the seed script's `/mcp/oauth` registration. Admin / discovery
+    # credential is optional and only used before a user has authorized.
+    auth_type: oauth2
+    oauth2_flow: authorization_code
+    client_id: mock-secure
+    client_secret: os.environ/KC_CLIENT_SECRET_MOCK_SECURE
+    description: "per-user OAuth or per-user API key; see README §4.6"
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  database_url: os.environ/DATABASE_URL
+  store_model_in_db: true
+  # Strict MCP access: a key must explicitly declare which MCP servers it can
+  # reach. A key never inherits its team's MCP servers implicitly.
+  require_key_mcp_access_defined: true
+  ui_access_mode: "admin_only"
+
+litellm_settings:
+  # Observability: not wired in this lab (see README §6). LiteLLM's own
+  # /spend/logs + /user/info endpoints cover per-user spend attribution.
+  turn_off_message_logging: false
+  drop_params: true
+
+router_settings:
+  routing_strategy: simple-shuffle
+  fallbacks:
+    - bedrock-large: ["bedrock-small"]

@@ -1,0 +1,75 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+.secrets/
+
+# Generated tokens / credentials
+tokens/
+*.token
+.auth/
+keycloak/*-token.json
+
+# Local DB volumes / data
+data/
+volumes/
+postgres-data/
+redis-data/
+langfuse-data/
+bifrost-data/
+contextforge-data/
+litellm-data/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# uv
+uv.lock.bak
+
+# Node / web
+node_modules/
+.npm/
+.pnpm-store/
+
+# Editors & OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/settings.json.example
+*.swp
+*.swo
+*~
+
+# Logs / reports (runtime output, not committed)
+logs/
+*.log
+load/reports/
+codemode/runs/
+autoresearch/runs/
+autoresearch/log.tsv
+autoresearch/REPORT.md
+tests/.pytest_cache/
+
+# Local overrides
+docker-compose.override.yml
+
+things_test.txt

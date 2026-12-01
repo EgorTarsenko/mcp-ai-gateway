@@ -1,0 +1,18 @@
+[project]
+name = "mcp-ai-gateway-lab"
+version = "0.0.1"
+description = "Local lab comparing MCP + AI gateways"
+requires-python = ">=3.11"
+dependencies = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "pytest-json-report>=1.5",
+  "httpx>=0.27",
+  "mcp>=1.2",
+  "pydantic>=2.8",
+  "pyjwt[crypto]>=2.8",
+]
+
+[tool.uv]
+# hash-checking install — never trust unpinned sources for this project
+# (see README §Versioning on the LiteLLM supply-chain incident).

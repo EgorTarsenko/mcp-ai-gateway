@@ -1,0 +1,4 @@
+mcp>=1.6,<2
+uvicorn>=0.30.0
+starlette>=0.36.0
+pyjwt>=2.8.0

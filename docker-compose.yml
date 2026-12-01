@@ -1,0 +1,349 @@
+## Local lab — see README.md.
+## Every port binds to 127.0.0.1 only.
+## Pinned image versions below; do not switch to :latest tags.
+
+name: mcp-ai-gateway
+
+x-common-env: &common-env
+  TZ: UTC
+
+networks:
+  lab:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  openwebuidata:
+  contextforgedata:
+  bifrostdata:
+  keycloakdata:
+
+services:
+
+  ## -------- Shared infra ----------------------------------------------------
+
+  postgres:
+    image: postgres:16.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports: ["127.0.0.1:5432:5432"]
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: ensures each service's database exists. Idempotent — rerunning
+  # on an already-populated cluster is a no-op. Runs every compose-up, so an
+  # aborted earlier run can't leave the cluster in a half-initialised state.
+  pg-init:
+    image: postgres:16.6
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./scripts/pg-init.sh:/pg-init.sh:ro
+    command: ["bash", "/pg-init.sh"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+    networks: [lab]
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    ports: ["127.0.0.1:6379:6379"]
+    networks: [lab]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    restart: unless-stopped
+    command: ["start-dev", "--http-port=8080", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD}
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/lab_keycloak
+      KC_DB_USERNAME: postgres
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD}
+      KC_HOSTNAME_STRICT: "false"
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_CLIENT_SECRET_CONTEXTFORGE: ${KC_CLIENT_SECRET_CONTEXTFORGE}
+      KC_CLIENT_SECRET_LITELLM: ${KC_CLIENT_SECRET_LITELLM}
+      KC_CLIENT_SECRET_BIFROST: ${KC_CLIENT_SECRET_BIFROST}
+      KC_CLIENT_SECRET_MOCK_SECURE: ${KC_CLIENT_SECRET_MOCK_SECURE}
+      KC_SEED_USER_PASSWORD: ${KC_SEED_USER_PASSWORD}
+    volumes:
+      - keycloakdata:/opt/keycloak/data
+      - ./keycloak/realm-lab.json:/opt/keycloak/data/import/realm-lab.json:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      pg-init: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:8180:8080"]
+    networks: [lab]
+    # Keycloak 26 serves health on the management port 9000, not 8080.
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  ## -------- Mock MCP + REST + LLM ------------------------------------------
+
+  mock-dbt:
+    build: ./mcp-servers/mock-dbt
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-dbt
+      SHARED_SERVICE_TOKEN: ${MOCK_SHARED_SERVICE_TOKEN}
+    ports: ["127.0.0.1:9101:8000"]
+    networks: [lab]
+
+  mock-airflow:
+    build: ./mcp-servers/mock-airflow
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-airflow
+      SHARED_SERVICE_TOKEN: ${MOCK_SHARED_SERVICE_TOKEN}
+    ports: ["127.0.0.1:9102:8000"]
+    networks: [lab]
+
+  mock-cube:
+    build: ./mcp-servers/mock-cube
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-cube
+    ports: ["127.0.0.1:9103:8000"]
+    networks: [lab]
+
+  mock-whoami:
+    build: ./mcp-servers/mock-whoami
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-whoami
+    ports: ["127.0.0.1:9104:8000"]
+    networks: [lab]
+
+  mock-secure:
+    build: ./mcp-servers/mock-secure
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-secure
+      KEYCLOAK_ISSUER: http://keycloak:8080/realms/lab
+      KEYCLOAK_JWKS_URL: http://keycloak:8080/realms/lab/protocol/openid-connect/certs
+      MOCK_SECURE_AUDIENCE: mock-secure
+      MOCK_SECURE_API_KEY_ALICE: ${MOCK_SECURE_API_KEY_ALICE}
+      MOCK_SECURE_API_KEY_BOB: ${MOCK_SECURE_API_KEY_BOB}
+    depends_on:
+      keycloak: {condition: service_healthy}
+    ports: ["127.0.0.1:9105:8000"]
+    networks: [lab]
+
+  mock-rest-api:
+    build: ./mock-rest-api
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      SERVICE_NAME: mock-rest-api
+    ports: ["127.0.0.1:9201:8000"]
+    networks: [lab]
+
+  mock-llm:
+    build: ./mock-llm
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      FIXED_DELAY_MS: ${MOCK_LLM_FIXED_DELAY_MS}
+    ports: ["127.0.0.1:9301:8000"]
+    networks: [lab]
+
+  mock-grpc:
+    build: ./mock-grpc
+    restart: unless-stopped
+    profiles: ["grpc"]
+    ports: ["127.0.0.1:9401:50051"]
+    networks: [lab]
+
+  ## -------- Gateways -------------------------------------------------------
+
+  contextforge:
+    image: ghcr.io/ibm/mcp-context-forge:v1.1.2
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      HOST: "0.0.0.0"
+      PORT: "4444"
+      APP_DOMAIN: http://localhost:4444
+      AUTH_REQUIRED: "true"
+      MCPGATEWAY_UI_ENABLED: "true"
+      MCPGATEWAY_ADMIN_API_ENABLED: "true"
+      MCPGATEWAY_SKIP_MIGRATIONS: "false"
+      JWT_SECRET_KEY: ${CONTEXTFORGE_JWT_SECRET_KEY}
+      AUTH_ENCRYPTION_SECRET: ${CONTEXTFORGE_AUTH_ENCRYPTION_SECRET}
+      PLATFORM_ADMIN_EMAIL: admin@lab.local
+      PLATFORM_ADMIN_PASSWORD: ${CONTEXTFORGE_PLATFORM_ADMIN_PASSWORD}
+      DEFAULT_USER_PASSWORD: ${CONTEXTFORGE_DEFAULT_USER_PASSWORD}
+      BASIC_AUTH_USER: admin
+      BASIC_AUTH_PASSWORD: ${CONTEXTFORGE_BASIC_AUTH_PASSWORD}
+      DATABASE_URL: postgresql+psycopg://postgres:${POSTGRES_PASSWORD}@postgres:5432/lab_contextforge
+      REDIS_URL: redis://redis:6379/1
+      CACHE_TYPE: redis
+      SSRF_ALLOW_LOCALHOST: "true"
+      SSRF_ALLOW_PRIVATE_NETWORKS: "true"
+      # CSRF disabled locally over plain http. Enable for anything other than
+      # this lab — see README §7 for the history of CSP issues with the admin UI.
+      SECURE_COOKIES: "false"
+      CSRF_COOKIE_SECURE: "false"
+      # SSO (Keycloak).
+      SSO_ENABLED: "true"
+      SSO_GENERIC_ENABLED: "true"
+      SSO_AUTO_CREATE_USERS: "true"
+      SSO_GENERIC_PROVIDER_ID: keycloak
+      SSO_GENERIC_DISPLAY_NAME: "Keycloak"
+      SSO_GENERIC_CLIENT_ID: contextforge
+      SSO_GENERIC_CLIENT_SECRET: ${KC_CLIENT_SECRET_CONTEXTFORGE}
+      SSO_GENERIC_AUTHORIZATION_URL: http://localhost:8180/realms/lab/protocol/openid-connect/auth
+      SSO_GENERIC_TOKEN_URL: http://keycloak:8080/realms/lab/protocol/openid-connect/token
+      SSO_GENERIC_USERINFO_URL: http://keycloak:8080/realms/lab/protocol/openid-connect/userinfo
+      SSO_GENERIC_ISSUER: http://keycloak:8080/realms/lab
+      SSO_GENERIC_JWKS_URI: http://keycloak:8080/realms/lab/protocol/openid-connect/certs
+      SSO_GENERIC_SCOPE: "openid profile email groups"
+      SSO_GENERIC_GROUPS_CLAIM: groups
+      SSO_GENERIC_ADMIN_GROUPS: '["admin"]'
+    volumes:
+      - contextforgedata:/app/data
+    depends_on:
+      postgres: {condition: service_healthy}
+      pg-init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    ports: ["127.0.0.1:4444:4444"]
+    networks: [lab]
+
+  litellm:
+    image: ghcr.io/berriai/litellm-database:main-stable
+    # NOTE: Pin to a specific numeric tag (e.g. v1.111.1) once we confirm the
+    # safe version against your supply-chain policy. See README §Versioning.
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/lab_litellm
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "2"
+      STORE_MODEL_IN_DB: "True"
+      # Admin UI + SSO (Keycloak via generic OIDC).
+      UI_USERNAME: ${LITELLM_UI_USERNAME}
+      UI_PASSWORD: ${LITELLM_UI_PASSWORD}
+      PROXY_BASE_URL: http://localhost:4000
+      GENERIC_CLIENT_ID: litellm
+      GENERIC_CLIENT_SECRET: ${KC_CLIENT_SECRET_LITELLM}
+      GENERIC_AUTHORIZATION_ENDPOINT: http://localhost:8180/realms/lab/protocol/openid-connect/auth
+      GENERIC_TOKEN_ENDPOINT: http://keycloak:8080/realms/lab/protocol/openid-connect/token
+      GENERIC_USERINFO_ENDPOINT: http://keycloak:8080/realms/lab/protocol/openid-connect/userinfo
+      GENERIC_USER_ID_ATTRIBUTE: preferred_username
+      GENERIC_USER_EMAIL_ATTRIBUTE: email
+      GENERIC_SCOPE: "openid profile email groups"
+      # AWS / Bedrock.
+      AWS_REGION_NAME: ${AWS_REGION_NAME}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      BEDROCK_MODEL_LARGE: ${BEDROCK_MODEL_LARGE}
+      BEDROCK_MODEL_SMALL: ${BEDROCK_MODEL_SMALL}
+      # Pre-joined "bedrock/<id>" for LiteLLM's whole-field env substitution.
+      LITELLM_BEDROCK_MODEL_LARGE: bedrock/${BEDROCK_MODEL_LARGE}
+      LITELLM_BEDROCK_MODEL_SMALL: bedrock/${BEDROCK_MODEL_SMALL}
+      # Mock MCP tokens so LiteLLM can authenticate to downstream MCP servers.
+      MOCK_SHARED_SERVICE_TOKEN: ${MOCK_SHARED_SERVICE_TOKEN}
+    command: ["--config", "/app/config.yaml", "--port", "4000", "--num_workers", "2"]
+    volumes:
+      - ./gateways/litellm/config.yaml:/app/config.yaml:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      pg-init: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      mock-dbt: {condition: service_started}
+      mock-airflow: {condition: service_started}
+      mock-cube: {condition: service_started}
+      mock-whoami: {condition: service_started}
+      mock-secure: {condition: service_started}
+      mock-llm: {condition: service_started}
+    ports: ["127.0.0.1:4000:4000"]
+    networks: [lab]
+
+  bifrost:
+    image: maximhq/bifrost:v2.7.0
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+      APP_PORT: "8080"
+      APP_HOST: "0.0.0.0"
+      # OSS Bifrost calls this the setup token (bootstraps the governance API).
+      BIFROST_SETUP_TOKEN: ${BIFROST_ADMIN_API_KEY}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      BEDROCK_MODEL_LARGE: ${BEDROCK_MODEL_LARGE}
+      BEDROCK_MODEL_SMALL: ${BEDROCK_MODEL_SMALL}
+      MOCK_SHARED_SERVICE_TOKEN: ${MOCK_SHARED_SERVICE_TOKEN}
+    volumes:
+      - bifrostdata:/app/data
+      - ./gateways/bifrost/config.json:/app/config.json:ro
+    depends_on:
+      mock-dbt: {condition: service_started}
+      mock-airflow: {condition: service_started}
+      mock-cube: {condition: service_started}
+      mock-whoami: {condition: service_started}
+      mock-secure: {condition: service_started}
+      mock-llm: {condition: service_started}
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [lab]
+
+  ## -------- Optional profiles ----------------------------------------------
+
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:0.4.0
+    restart: unless-stopped
+    profiles: ["clients"]
+    environment:
+      <<: *common-env
+      WEBUI_SECRET_KEY: ${OPENWEBUI_SECRET_KEY}
+      # Point at LiteLLM, use the master key by default; seed script will
+      # swap in per-user virtual keys.
+      OPENAI_API_BASE_URL: http://litellm:4000/v1
+      OPENAI_API_KEY: ${LITELLM_MASTER_KEY}
+      # Forward user identity so LiteLLM can attribute per-person spend.
+      ENABLE_FORWARD_USER_INFO_HEADERS: "true"
+    volumes:
+      - openwebuidata:/app/backend/data
+    depends_on:
+      litellm: {condition: service_started}
+    ports: ["127.0.0.1:3010:8080"]
+    networks: [lab]
+

@@ -1,0 +1,205 @@
+{
+  "realm": "lab",
+  "enabled": true,
+  "registrationAllowed": false,
+  "sslRequired": "none",
+  "accessTokenLifespan": 1800,
+  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionMaxLifespan": 43200,
+  "defaultSignatureAlgorithm": "RS256",
+
+  "groups": [
+    { "name": "data-eng" },
+    { "name": "analytics" },
+    { "name": "business" },
+    { "name": "admin" }
+  ],
+
+  "users": [
+    {
+      "username": "alice",
+      "email": "alice@lab.local",
+      "firstName": "Alice",
+      "lastName": "Data",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": ["/data-eng"],
+      "credentials": [
+        { "type": "password", "value": "${KC_SEED_USER_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "username": "bob",
+      "email": "bob@lab.local",
+      "firstName": "Bob",
+      "lastName": "Analytics",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": ["/analytics"],
+      "credentials": [
+        { "type": "password", "value": "${KC_SEED_USER_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "username": "carol",
+      "email": "carol@lab.local",
+      "firstName": "Carol",
+      "lastName": "Business",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": ["/business"],
+      "credentials": [
+        { "type": "password", "value": "${KC_SEED_USER_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "username": "dave",
+      "email": "dave@lab.local",
+      "firstName": "Dave",
+      "lastName": "Overlap",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": ["/data-eng", "/analytics"],
+      "credentials": [
+        { "type": "password", "value": "${KC_SEED_USER_PASSWORD}", "temporary": false }
+      ]
+    },
+    {
+      "username": "admin-lab",
+      "email": "admin-lab@lab.local",
+      "firstName": "Platform",
+      "lastName": "Admin",
+      "enabled": true,
+      "emailVerified": true,
+      "groups": ["/admin"],
+      "credentials": [
+        { "type": "password", "value": "${KC_SEED_USER_PASSWORD}", "temporary": false }
+      ]
+    }
+  ],
+
+  "defaultDefaultClientScopes": [
+    "web-origins", "profile", "roles", "email", "groups"
+  ],
+  "defaultOptionalClientScopes": [
+    "address", "phone", "offline_access", "microprofile-jwt"
+  ],
+
+  "clientScopes": [
+    {
+      "name": "groups",
+      "description": "Group memberships",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true" },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "false",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "groups"
+          }
+        }
+      ]
+    },
+    {
+      "name": "mock-secure-audience",
+      "description": "Audience for mock-secure MCP server",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true" },
+      "protocolMappers": [
+        {
+          "name": "mock-secure-aud",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "mock-secure",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+
+  "clients": [
+    {
+      "clientId": "contextforge",
+      "name": "ContextForge Gateway",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_CLIENT_SECRET_CONTEXTFORGE}",
+      "redirectUris": [
+        "http://localhost:4444/*",
+        "http://localhost:8080/*"
+      ],
+      "webOrigins": ["http://localhost:4444", "http://localhost:8080"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["web-origins", "profile", "roles", "email", "groups"]
+    },
+    {
+      "clientId": "litellm",
+      "name": "LiteLLM Proxy",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_CLIENT_SECRET_LITELLM}",
+      "redirectUris": [
+        "http://localhost:4000/*",
+        "http://localhost:4000/sso/callback"
+      ],
+      "webOrigins": ["http://localhost:4000"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["web-origins", "profile", "roles", "email", "groups"]
+    },
+    {
+      "clientId": "bifrost",
+      "name": "Bifrost Gateway",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_CLIENT_SECRET_BIFROST}",
+      "redirectUris": [
+        "http://localhost:8080/*",
+        "http://localhost:8080/callback"
+      ],
+      "webOrigins": ["http://localhost:8080"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["web-origins", "profile", "roles", "email", "groups"]
+    },
+    {
+      "clientId": "mock-secure",
+      "name": "mock-secure MCP server (own audience)",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KC_CLIENT_SECRET_MOCK_SECURE}",
+      "redirectUris": [
+        "http://localhost:9105/*",
+        "http://localhost:4444/*",
+        "http://localhost:4000/*",
+        "http://localhost:8080/*"
+      ],
+      "webOrigins": ["*"],
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "defaultClientScopes": ["web-origins", "profile", "roles", "email", "groups", "mock-secure-audience"]
+    }
+  ]
+}

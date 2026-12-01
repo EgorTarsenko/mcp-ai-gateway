@@ -1,0 +1,99 @@
+{
+  "_comment": "OSS Bifrost config. State lives on /app/data (SQLite). Keys/secrets come from env vars via `env.VAR_NAME` references.",
+  "client": {
+    "mcp_disable_auto_tool_inject": false
+  },
+  "providers": {
+    "bedrock": {
+      "keys": [
+        {
+          "name": "bedrock-lab",
+          "models": ["*"],
+          "weight": 1.0,
+          "bedrock_key_config": {
+            "access_key": "env.AWS_ACCESS_KEY_ID",
+            "secret_key": "env.AWS_SECRET_ACCESS_KEY",
+            "region": "env.AWS_REGION"
+          }
+        }
+      ]
+    },
+    "openai": {
+      "keys": [
+        {
+          "name": "mock-llm",
+          "models": ["mock-small", "mock-large"],
+          "weight": 1.0,
+          "openai_key_config": {
+            "api_key": "sk-not-real",
+            "base_url": "http://mock-llm:8000/v1"
+          }
+        }
+      ]
+    }
+  },
+  "mcp": {
+    "client_configs": [
+      {
+        "name": "mock_dbt",
+        "connection_type": "http",
+        "connection_string": "http://mock-dbt:8000/mcp",
+        "tools_to_execute": ["*"],
+        "static_headers": {
+          "Authorization": "Bearer env.MOCK_SHARED_SERVICE_TOKEN"
+        }
+      },
+      {
+        "name": "mock_airflow",
+        "connection_type": "http",
+        "connection_string": "http://mock-airflow:8000/mcp",
+        "tools_to_execute": ["*"],
+        "static_headers": {
+          "Authorization": "Bearer env.MOCK_SHARED_SERVICE_TOKEN"
+        }
+      },
+      {
+        "name": "mock_cube",
+        "connection_type": "http",
+        "connection_string": "http://mock-cube:8000/mcp",
+        "tools_to_execute": ["*"]
+      },
+      {
+        "name": "mock_whoami_http",
+        "connection_type": "http",
+        "connection_string": "http://mock-whoami:8000/mcp",
+        "tools_to_execute": ["*"]
+      },
+      {
+        "name": "mock_whoami_stdio",
+        "connection_type": "stdio",
+        "connection_string": "/mcp-whoami-stdio/server.py --stdio",
+        "tools_to_execute": ["*"]
+      },
+      {
+        "name": "mock_secure",
+        "connection_type": "http",
+        "connection_string": "http://mock-secure:8000/mcp",
+        "auth_type": "per_user_oauth",
+        "oauth_client_id": "mock-secure",
+        "oauth_client_secret": "env.KC_CLIENT_SECRET_MOCK_SECURE",
+        "tools_to_execute": ["*"]
+      },
+      {
+        "name": "mock_secure_codemode",
+        "_comment": "Same backing MCP, Code Mode enabled — used by the codemode harness.",
+        "connection_type": "http",
+        "connection_string": "http://mock-secure:8000/mcp",
+        "auth_type": "per_user_oauth",
+        "oauth_client_id": "mock-secure",
+        "oauth_client_secret": "env.KC_CLIENT_SECRET_MOCK_SECURE",
+        "is_code_mode_client": true,
+        "tools_to_execute": ["*"]
+      }
+    ]
+  },
+  "governance": {
+    "_comment": "Virtual keys seeded via API — see gateways/bifrost/seed.py. Leaving this array empty here so the seed script owns key lifecycle.",
+    "virtual_keys": []
+  }
+}
